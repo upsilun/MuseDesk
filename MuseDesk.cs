@@ -73,7 +73,7 @@ class MuseDesk : ApplicationContext {
         if(op.StartsWith("settings-")){Process.Start("ms-settings:"+op.Substring(9));return "Settings requested";}
         switch(op){
             case "help":return string.Join(" ",actions);
-            case "ping":return "pong";
+            case "ping":return "pong "+Guid.NewGuid().ToString("N").Substring(0,10);
             case "status":return Status();
             case "uptime":return TimeSpan.FromMilliseconds(Up()).ToString();
             case "battery":var b=SystemInformation.PowerStatus;return b.PowerLineStatus+" "+b.BatteryChargeStatus+" "+(b.BatteryLifePercent<=1?b.BatteryLifePercent.ToString("P0"):"N/A");
@@ -115,10 +115,10 @@ class MuseDesk : ApplicationContext {
         RequireNormal(box);
         var now=DateTime.UtcNow;
         if(now<watchUntil && now>=nextSample){Put("monitor.txt",now.ToString("o")+" "+Status());nextSample=now.AddSeconds(30);}
-        foreach(var path in Directory.EnumerateFiles(box,"*.ask").Take(100)){
+        foreach(var path in Directory.EnumerateFiles(box,"*.ask").Concat(Directory.EnumerateFiles(box,"*.ask.txt")).Take(100)){
             var file=new FileInfo(path);
-            string id=Path.GetFileNameWithoutExtension(path);
-            if(!System.Text.RegularExpressions.Regex.IsMatch(file.Name,@"^[a-z0-9-]{4,48}\.ask$") || seen.Contains(id) || (file.Attributes&FileAttributes.ReparsePoint)!=0)continue;
+            string id=file.Name.Split('.')[0];
+            if(!System.Text.RegularExpressions.Regex.IsMatch(file.Name,@"^[a-z0-9-]{4,48}\.ask(\.txt)?$") || seen.Contains(id) || (file.Attributes&FileAttributes.ReparsePoint)!=0)continue;
             var stamp=file.LastWriteTimeUtc;
             if((now-stamp).TotalMilliseconds<400)continue;
             string op="";
@@ -137,7 +137,7 @@ class MuseDesk : ApplicationContext {
             break;
         }
     }
-    static string Prompt(){return "Use the Windows folder "+box+" for MuseDesk. Read GUIDE.txt there. For a connection test write only ping to a new file test-"+Guid.NewGuid().ToString("N").Substring(0,8)+".ask and read the corresponding .reply.txt. Report the actual reply or the exact access problem.";}
+    static string Prompt(){return "Use the Windows folder "+box+" for MuseDesk. Read GUIDE.txt there. For a connection test write only ping to a new file test-"+Guid.NewGuid().ToString("N").Substring(0,8)+".ask.txt and read the corresponding .reply.txt. Report the actual reply including the random code or the exact access problem.";}
     MuseDesk(){
         var menu=new ContextMenuStrip();
         menu.Items.Add("Copy Muse setup message",null,(s,e)=>Clipboard.SetText(Prompt()));
@@ -149,8 +149,8 @@ class MuseDesk : ApplicationContext {
         icon=new NotifyIcon{Icon=SystemIcons.Application,Text="MuseDesk | Active",ContextMenuStrip=menu,Visible=true};
         timer.Tick+=(s,e)=>{if(paused||busy)return;busy=true;try{Poll();icon.Text="MuseDesk | Active";}catch(Exception ex){icon.Text="MuseDesk | "+ex.GetType().Name;}finally{busy=false;}};
         timer.Start();
-        if(!File.Exists(audit)){ timer.Stop();
-            if(MessageBox.Show("Grant Muse read/write access ONLY to:\n"+box+"\n\nAny writer can read status and launch listed utilities. Sensitive requests require a local prompt. Right-click the tray icon to pause or exit.\n\nCopy the test message for Muse?","MuseDesk",MessageBoxButtons.YesNo)==DialogResult.Yes) Clipboard.SetText(Prompt());
+        if(!File.Exists(audit) && !Environment.GetCommandLineArgs().Contains("--connect")){ timer.Stop();
+            if(MessageBox.Show("MuseDesk exchange folder (do not add it to Blocked folders):\n"+box+"\n\nAny writer can read status and launch listed utilities. Sensitive requests require a local prompt. Right-click the tray icon to pause or exit.\n\nCopy the test message for Muse?","MuseDesk",MessageBoxButtons.YesNo)==DialogResult.Yes) Clipboard.SetText(Prompt());
             File.AppendAllText(audit,"Started\n");started=DateTime.UtcNow;timer.Start();
         }
     }
@@ -158,7 +158,7 @@ class MuseDesk : ApplicationContext {
         testing=args.Contains("--test");
         if(testing){state=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString());box=Path.Combine(state,"box");}
         bool first;
-        using(var mutex=new System.Threading.Mutex(true,testing?null:@"Local\\MuseDesk",out first)){
+        using(var mutex=new System.Threading.Mutex(true,@"Local\MuseDesk.Singleton.79bcdf42"+(testing?".test."+Guid.NewGuid().ToString("N"):""),out first)){
             if(!first)return 1;
             if(!testing && new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)){
                 MessageBox.Show("Run MuseDesk without administrator privileges.");return 2;
@@ -172,8 +172,8 @@ class MuseDesk : ApplicationContext {
                 var expected=new[]{"pong","logical CPUs","unsupported","BLOCKED","monitor.txt","Stopped","settings-display","stale"};
                 for(int i=0;i<cases.Length;i++){
                     string id="test-"+i;
-                    Put(id+".ask",cases[i]);
-                    File.SetLastWriteTimeUtc(Path.Combine(box,id+".ask"),DateTime.UtcNow.AddSeconds(i==7?-180:-2));
+                    string suffix=i==0?".ask.txt":".ask";Put(id+suffix,cases[i]);
+                    File.SetLastWriteTimeUtc(Path.Combine(box,id+suffix),DateTime.UtcNow.AddSeconds(i==7?-180:-2));
                     Poll();
                     if(!File.ReadAllText(Path.Combine(box,id+".reply.txt")).Contains(expected[i]))return 10+i;
                 }
